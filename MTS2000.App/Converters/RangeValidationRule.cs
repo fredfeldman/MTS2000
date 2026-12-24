@@ -18,7 +18,7 @@ public class RangeValidationRule : ValidationRule
             return new ValidationResult(false, "Enter a valid number.");
         }
 
-        if (number < Min || number > Max)
+        if (!(number >= Min && number <= Max)) // written this way so NaN is rejected too
         {
             return new ValidationResult(false, $"Must be between {Min} and {Max}.");
         }

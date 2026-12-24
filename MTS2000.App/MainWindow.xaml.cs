@@ -17,11 +17,44 @@ namespace MTS2000.App;
 /// </summary>
 public partial class MainWindow : Window
 {
-    public MainWindow()
+    public MainWindow() : this(new MainViewModel())
+    {
+    }
+
+    internal MainWindow(MainViewModel viewModel)
     {
         InitializeComponent();
-        DataContext = new MainViewModel();
+        DataContext = viewModel;
+        viewModel.CommitCodeplugEdits = () => CommitEdits(
+            ("Receive frequency", ReceiveFrequencyBox),
+            ("Transmit frequency", TransmitFrequencyBox),
+            ("Squelch level", SquelchLevelBox));
+        viewModel.CommitRawMemoryEdits = () => CommitEdits(("Length", RawMemoryLengthBox));
         Closing += OnClosing;
+    }
+
+    /// <summary>
+    /// Pushes text still being edited into the model. Needed because toolbar buttons and access
+    /// keys run commands without the text box losing focus. Returns the first error, if any.
+    /// </summary>
+    private static string? CommitEdits(params (string Label, TextBox Box)[] fields)
+    {
+        string? error = null;
+        foreach (var (label, box) in fields)
+        {
+            if (box.DataContext is null)
+            {
+                continue; // no channel selected
+            }
+
+            box.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
+            if (error is null && Validation.GetHasError(box))
+            {
+                error = $"{label}: {Validation.GetErrors(box)[0].ErrorContent}";
+            }
+        }
+
+        return error;
     }
 
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)

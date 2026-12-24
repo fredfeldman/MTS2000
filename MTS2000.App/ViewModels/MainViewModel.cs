@@ -88,6 +88,12 @@ public partial class MainViewModel : ObservableObject
 
     public IReadOnlyList<string> AvailablePortNames => _radioService.GetAvailablePortNames();
 
+    /// <summary>Set by the view: commits any codeplug field still being edited and returns an error if one is invalid.</summary>
+    public Func<string?>? CommitCodeplugEdits { get; set; }
+
+    /// <summary>Set by the view: same as <see cref="CommitCodeplugEdits"/>, for the raw memory fields.</summary>
+    public Func<string?>? CommitRawMemoryEdits { get; set; }
+
     public bool HasNoAvailablePorts => AvailablePortNames.Count == 0;
 
     private CancellationToken OperationCancellationToken =>
@@ -221,7 +227,9 @@ public partial class MainViewModel : ObservableObject
     /// <summary>Prompts to confirm discarding unsaved changes if there are any; returns true if it's OK to proceed.</summary>
     private bool ConfirmDiscardIfDirty(string action)
     {
-        if (!IsDirty)
+        // A rejected value still on screen is also work the user would lose.
+        var hasInvalidEdit = CommitCodeplugEdits?.Invoke() is not null;
+        if (!IsDirty && !hasInvalidEdit)
         {
             return true;
         }
@@ -386,6 +394,11 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private void SaveCodeplug()
     {
+        if (!TryCommit(CommitCodeplugEdits, "Not saved"))
+        {
+            return;
+        }
+
         var dialog = new SaveFileDialog { Filter = "Codeplug files (*.json)|*.json|All files (*.*)|*.*", FileName = "codeplug.json" };
         if (dialog.ShowDialog() != true)
         {
@@ -589,6 +602,11 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private async Task WriteToRadioAsync()
     {
+        if (!TryCommit(CommitCodeplugEdits, "Not written"))
+        {
+            return;
+        }
+
         if (!TryStartBusy())
         {
             return;
@@ -628,7 +646,7 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private async Task ReadRawMemoryAsync()
     {
-        if (!TryParseRawMemoryRange(out var address, out var length))
+        if (!TryCommit(CommitRawMemoryEdits, "Not read") || !TryParseRawMemoryRange(out var address, out var length))
         {
             return;
         }
@@ -824,7 +842,7 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private async Task CaptureCodeplugFixtureAsync()
     {
-        if (!TryValidateFixtureMetadata())
+        if (!TryCommit(CommitCodeplugEdits, "Not captured") || !TryValidateFixtureMetadata())
         {
             return;
         }
@@ -928,6 +946,17 @@ public partial class MainViewModel : ObservableObject
         }
 
         return true;
+    }
+
+    private bool TryCommit(Func<string?>? commitEdits, string outcome)
+    {
+        if (commitEdits?.Invoke() is not { } error)
+        {
+            return true;
+        }
+
+        StatusMessage = $"{outcome}. {error}";
+        return false;
     }
 
     private bool TryStartBusy()

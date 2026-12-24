@@ -25,6 +25,8 @@
             </ObjectDataProvider.MethodParameters>
         </ObjectDataProvider>
     </Window.Resources>
+    <!-- Numeric fields update on LostFocus, not per keystroke, so half-typed values never reach the
+         model. MainWindow.xaml.cs commits the field being edited before a command uses the values. -->
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -102,9 +104,9 @@
                             <TextBox Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
 
                             <TextBlock Text="Receive Frequency (MHz)" />
-                            <TextBox Margin="0,0,0,8">
+                            <TextBox x:Name="ReceiveFrequencyBox" Margin="0,0,0,8">
                                 <TextBox.Text>
-                                    <Binding Path="ReceiveFrequencyMhz" UpdateSourceTrigger="PropertyChanged">
+                                    <Binding Path="ReceiveFrequencyMhz" UpdateSourceTrigger="LostFocus">
                                         <Binding.ValidationRules>
                                             <converters:RangeValidationRule Min="0.001" Max="1000" />
                                         </Binding.ValidationRules>
@@ -113,9 +115,9 @@
                             </TextBox>
 
                             <TextBlock Text="Transmit Frequency (MHz)" />
-                            <TextBox Margin="0,0,0,8">
+                            <TextBox x:Name="TransmitFrequencyBox" Margin="0,0,0,8">
                                 <TextBox.Text>
-                                    <Binding Path="TransmitFrequencyMhz" UpdateSourceTrigger="PropertyChanged">
+                                    <Binding Path="TransmitFrequencyMhz" UpdateSourceTrigger="LostFocus">
                                         <Binding.ValidationRules>
                                             <converters:RangeValidationRule Min="0.001" Max="1000" />
                                         </Binding.ValidationRules>
@@ -150,9 +152,9 @@
                     <TextBox Text="{Binding RadioId, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
 
                     <TextBlock Text="Squelch Level (0-9)" />
-                    <TextBox Margin="0,0,0,8">
+                    <TextBox x:Name="SquelchLevelBox" Margin="0,0,0,8">
                         <TextBox.Text>
-                            <Binding Path="SquelchLevel" UpdateSourceTrigger="PropertyChanged">
+                            <Binding Path="SquelchLevel" UpdateSourceTrigger="LostFocus">
                                 <Binding.ValidationRules>
                                     <converters:RangeValidationRule Min="0" Max="9" />
                                 </Binding.ValidationRules>
@@ -190,9 +192,9 @@
                     <TextBox Text="{Binding RawMemoryAddressHex, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
 
                     <TextBlock Text="Length (bytes, for read)" />
-                    <TextBox Margin="0,0,0,12">
+                    <TextBox x:Name="RawMemoryLengthBox" Margin="0,0,0,12">
                         <TextBox.Text>
-                            <Binding Path="RawMemoryLength" UpdateSourceTrigger="PropertyChanged">
+                            <Binding Path="RawMemoryLength" UpdateSourceTrigger="LostFocus">
                                 <Binding.ValidationRules>
                                     <converters:RangeValidationRule Min="1" Max="65536" />
                                 </Binding.ValidationRules>
