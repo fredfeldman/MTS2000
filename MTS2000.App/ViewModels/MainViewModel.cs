@@ -88,6 +88,12 @@ public partial class MainViewModel : ObservableObject
 
     public IReadOnlyList<string> AvailablePortNames => _radioService.GetAvailablePortNames();
 
+    /// <summary>Set by the view: commits any codeplug field still being edited and returns an error if one is invalid.</summary>
+    public Func<string?>? CommitCodeplugEdits { get; set; }
+
+    /// <summary>Set by the view: same as <see cref="CommitCodeplugEdits"/>, for the raw memory fields.</summary>
+    public Func<string?>? CommitRawMemoryEdits { get; set; }
+
     public bool HasNoAvailablePorts => AvailablePortNames.Count == 0;
 
     private CancellationToken OperationCancellationToken =>
@@ -221,7 +227,9 @@ public partial class MainViewModel : ObservableObject
     /// <summary>Prompts to confirm discarding unsaved changes if there are any; returns true if it's OK to proceed.</summary>
     private bool ConfirmDiscardIfDirty(string action)
     {
-        if (!IsDirty)
+        // A rejected value still on screen is also work the user would lose.
+        var hasInvalidEdit = CommitCodeplugEdits?.Invoke() is not null;
+        if (!IsDirty && !hasInvalidEdit)
         {
             return true;
         }
@@ -386,6 +394,11 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private void SaveCodeplug()
     {
+        if (!TryCommit(CommitCodeplugEdits, "Not saved"))
+        {
+            return;
+        }
+
         var dialog = new SaveFileDialog { Filter = "Codeplug files (*.json)|*.json|All files (*.*)|*.*", FileName = "codeplug.json" };
         if (dialog.ShowDialog() != true)
         {
@@ -589,6 +602,11 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private async Task WriteToRadioAsync()
     {
+        if (!TryCommit(CommitCodeplugEdits, "Not written"))
+        {
+            return;
+        }
+
         if (!TryStartBusy())
         {
             return;
@@ -628,7 +646,7 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private async Task ReadRawMemoryAsync()
     {
-        if (!TryParseRawMemoryRange(out var address, out var length))
+        if (!TryCommit(CommitRawMemoryEdits, "Not read") || !TryParseRawMemoryRange(out var address, out var length))
         {
             return;
         }
@@ -721,14 +739,33 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
+        await ExecuteRawMemoryWriteAsync(dialog.FileName, address, buffer);
+    }
+
+    /// <summary>Backs up, writes, and verifies an already-confirmed EEPROM range.</summary>
+    internal async Task ExecuteRawMemoryWriteAsync(string sourcePath, int address, byte[] buffer)
+    {
         if (!TryStartBusy())
         {
             return;
         }
 
+        string? backupPath = null;
+        var writeAttempted = false;
+        var offset = 0;
+
+        // Says what state the radio was left in, and which file restores it.
+        string DescribeInterruption() => !writeAttempted
+            ? "Nothing was written to the radio."
+            : offset == buffer.Length
+                ? $"All {buffer.Length} bytes were written but not fully verified. Backup: {Path.GetFileName(backupPath)}"
+                : $"Only {offset} of {buffer.Length} bytes were confirmed written; the radio may be partially written. " +
+                  $"Restore 0x{address:X4} from backup: {Path.GetFileName(backupPath)}";
+
         try
         {
-            _debugLog.Info($"Raw memory write started: address=0x{address:X4}, length={buffer.Length}, source={dialog.FileName}.");
+            _debugLog.Info($"Raw memory write started: address=0x{address:X4}, length={buffer.Length}, source={sourcePath}.");
+            StatusMessage = "Backing up the current radio contents...";
             var backup = new byte[buffer.Length];
             var backupOffset = 0;
             while (backupOffset < backup.Length)
@@ -745,21 +782,23 @@ public partial class MainViewModel : ObservableObject
                 backupOffset += chunkSize;
             }
 
-            var backupPath = Path.Combine(
-                Path.GetDirectoryName(dialog.FileName)!,
-                $"{Path.GetFileNameWithoutExtension(dialog.FileName)}.before-write-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.bin");
+            backupPath = Path.Combine(
+                Path.GetDirectoryName(sourcePath)!,
+                $"{Path.GetFileNameWithoutExtension(sourcePath)}.before-write-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.bin");
             await File.WriteAllBytesAsync(backupPath, backup, OperationCancellationToken);
+            _debugLog.Info($"Pre-write backup saved: {backupPath}.");
 
-            var offset = 0;
             while (offset < buffer.Length)
             {
                 OperationCancellationToken.ThrowIfCancellationRequested();
                 var chunkSize = Math.Min(0xFF, buffer.Length - offset);
                 StatusMessage = $"Writing 0x{address + offset:X4} ({offset + chunkSize}/{buffer.Length})...";
+                writeAttempted = true;
                 await _radioService.WriteMemoryAsync(address + offset, buffer[offset..(offset + chunkSize)], OperationCancellationToken);
                 offset += chunkSize;
             }
 
+            StatusMessage = "Verifying the written data...";
             var verifyOffset = 0;
             while (verifyOffset < buffer.Length)
             {
@@ -780,14 +819,14 @@ public partial class MainViewModel : ObservableObject
         catch (OperationCanceledException)
         {
             InvalidateRadioConnection();
-            StatusMessage = "Raw write cancelled.";
-            _debugLog.Warning($"Raw memory write cancelled: address=0x{address:X4}, length={buffer.Length}.");
+            StatusMessage = $"Raw write cancelled. {DescribeInterruption()}";
+            _debugLog.Warning($"Raw memory write cancelled: address=0x{address:X4}, length={buffer.Length}, backup={backupPath ?? "none"}. {DescribeInterruption()}");
         }
         catch (Exception ex)
         {
             InvalidateRadioConnection();
-            StatusMessage = $"Raw write failed: {ex.Message}";
-            _debugLog.Error($"Raw memory write failed: address=0x{address:X4}, length={buffer.Length}.", ex);
+            StatusMessage = $"Raw write failed: {ex.Message} {DescribeInterruption()}";
+            _debugLog.Error($"Raw memory write failed: address=0x{address:X4}, length={buffer.Length}, backup={backupPath ?? "none"}. {DescribeInterruption()}", ex);
         }
         finally
         {
@@ -803,7 +842,7 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private async Task CaptureCodeplugFixtureAsync()
     {
-        if (!TryValidateFixtureMetadata())
+        if (!TryCommit(CommitCodeplugEdits, "Not captured") || !TryValidateFixtureMetadata())
         {
             return;
         }
@@ -907,6 +946,17 @@ public partial class MainViewModel : ObservableObject
         }
 
         return true;
+    }
+
+    private bool TryCommit(Func<string?>? commitEdits, string outcome)
+    {
+        if (commitEdits?.Invoke() is not { } error)
+        {
+            return true;
+        }
+
+        StatusMessage = $"{outcome}. {error}";
+        return false;
     }
 
     private bool TryStartBusy()
