@@ -16,6 +16,14 @@ public sealed class FakeRadioTransport : ISerialTransport
     /// <summary>Set once a control-bus frame matching <see cref="ControlBusCommands.EnterProgrammingMode"/> is observed.</summary>
     public bool SawEnterProgrammingMode { get; private set; }
 
+    /// <summary>How many of the next firmware replies to send with a corrupted checksum.</summary>
+    public int CorruptFirmwareReplies { get; set; }
+
+    public byte FirmwareMajorBcd { get; set; } = 0x16;
+
+    /// <summary>Invoked when a write frame arrives, before the radio acknowledges it.</summary>
+    public Action? WriteReceived { get; set; }
+
     private readonly Queue<byte> _toSession = new();
 
     public bool DtrEnable { get; set; }
@@ -60,8 +68,14 @@ public sealed class FakeRadioTransport : ISerialTransport
         }
 
         // Simulate a firmware version reply of "16.20" encoded as two BCD bytes.
-        var reply = new ControlBusFrame(frame.Device, 0x16, 0x20, frame.Command);
-        Enqueue(reply.ToWireBytes());
+        var reply = new ControlBusFrame(frame.Device, FirmwareMajorBcd, 0x20, frame.Command).ToWireBytes();
+        if (CorruptFirmwareReplies > 0)
+        {
+            CorruptFirmwareReplies--;
+            reply[4] ^= 0xFF;
+        }
+
+        Enqueue(reply);
     }
 
     private void RespondToExtendedFrame(byte[] sent)
@@ -98,6 +112,7 @@ public sealed class FakeRadioTransport : ISerialTransport
 
     private void RespondToWrite(byte[] payload)
     {
+        WriteReceived?.Invoke();
         var address = payload[1] * 0x100 + payload[2];
         var data = payload[3..];
         data.CopyTo(Eeprom, address);

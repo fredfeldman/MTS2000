@@ -721,14 +721,33 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
+        await ExecuteRawMemoryWriteAsync(dialog.FileName, address, buffer);
+    }
+
+    /// <summary>Backs up, writes, and verifies an already-confirmed EEPROM range.</summary>
+    internal async Task ExecuteRawMemoryWriteAsync(string sourcePath, int address, byte[] buffer)
+    {
         if (!TryStartBusy())
         {
             return;
         }
 
+        string? backupPath = null;
+        var writeAttempted = false;
+        var offset = 0;
+
+        // Says what state the radio was left in, and which file restores it.
+        string DescribeInterruption() => !writeAttempted
+            ? "Nothing was written to the radio."
+            : offset == buffer.Length
+                ? $"All {buffer.Length} bytes were written but not fully verified. Backup: {Path.GetFileName(backupPath)}"
+                : $"Only {offset} of {buffer.Length} bytes were confirmed written; the radio may be partially written. " +
+                  $"Restore 0x{address:X4} from backup: {Path.GetFileName(backupPath)}";
+
         try
         {
-            _debugLog.Info($"Raw memory write started: address=0x{address:X4}, length={buffer.Length}, source={dialog.FileName}.");
+            _debugLog.Info($"Raw memory write started: address=0x{address:X4}, length={buffer.Length}, source={sourcePath}.");
+            StatusMessage = "Backing up the current radio contents...";
             var backup = new byte[buffer.Length];
             var backupOffset = 0;
             while (backupOffset < backup.Length)
@@ -745,21 +764,23 @@ public partial class MainViewModel : ObservableObject
                 backupOffset += chunkSize;
             }
 
-            var backupPath = Path.Combine(
-                Path.GetDirectoryName(dialog.FileName)!,
-                $"{Path.GetFileNameWithoutExtension(dialog.FileName)}.before-write-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.bin");
+            backupPath = Path.Combine(
+                Path.GetDirectoryName(sourcePath)!,
+                $"{Path.GetFileNameWithoutExtension(sourcePath)}.before-write-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.bin");
             await File.WriteAllBytesAsync(backupPath, backup, OperationCancellationToken);
+            _debugLog.Info($"Pre-write backup saved: {backupPath}.");
 
-            var offset = 0;
             while (offset < buffer.Length)
             {
                 OperationCancellationToken.ThrowIfCancellationRequested();
                 var chunkSize = Math.Min(0xFF, buffer.Length - offset);
                 StatusMessage = $"Writing 0x{address + offset:X4} ({offset + chunkSize}/{buffer.Length})...";
+                writeAttempted = true;
                 await _radioService.WriteMemoryAsync(address + offset, buffer[offset..(offset + chunkSize)], OperationCancellationToken);
                 offset += chunkSize;
             }
 
+            StatusMessage = "Verifying the written data...";
             var verifyOffset = 0;
             while (verifyOffset < buffer.Length)
             {
@@ -780,14 +801,14 @@ public partial class MainViewModel : ObservableObject
         catch (OperationCanceledException)
         {
             InvalidateRadioConnection();
-            StatusMessage = "Raw write cancelled.";
-            _debugLog.Warning($"Raw memory write cancelled: address=0x{address:X4}, length={buffer.Length}.");
+            StatusMessage = $"Raw write cancelled. {DescribeInterruption()}";
+            _debugLog.Warning($"Raw memory write cancelled: address=0x{address:X4}, length={buffer.Length}, backup={backupPath ?? "none"}. {DescribeInterruption()}");
         }
         catch (Exception ex)
         {
             InvalidateRadioConnection();
-            StatusMessage = $"Raw write failed: {ex.Message}";
-            _debugLog.Error($"Raw memory write failed: address=0x{address:X4}, length={buffer.Length}.", ex);
+            StatusMessage = $"Raw write failed: {ex.Message} {DescribeInterruption()}";
+            _debugLog.Error($"Raw memory write failed: address=0x{address:X4}, length={buffer.Length}, backup={backupPath ?? "none"}. {DescribeInterruption()}", ex);
         }
         finally
         {

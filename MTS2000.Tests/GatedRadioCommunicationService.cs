@@ -18,6 +18,9 @@ public sealed class GatedRadioCommunicationService : IRadioCommunicationService
 
     public bool FailConnect { get; set; }
 
+    /// <summary>Invoked with the address of each memory write.</summary>
+    public Action<int>? MemoryWriting { get; set; }
+
     public RadioConnectionState State { get; private set; } = RadioConnectionState.Disconnected;
 
 #pragma warning disable CS0067 // required by IRadioCommunicationService, unused in this fake
@@ -53,8 +56,11 @@ public sealed class GatedRadioCommunicationService : IRadioCommunicationService
     public Task<byte[]> ReadMemoryAsync(int address, int length, CancellationToken cancellationToken = default) =>
         Task.FromResult(new byte[length]);
 
-    public Task WriteMemoryAsync(int address, byte[] data, CancellationToken cancellationToken = default) =>
-        Task.CompletedTask;
+    public Task WriteMemoryAsync(int address, byte[] data, CancellationToken cancellationToken = default)
+    {
+        MemoryWriting?.Invoke(address);
+        return Task.CompletedTask;
+    }
 
     public Task<Codeplug> ReadCodeplugAsync(CancellationToken cancellationToken = default) =>
         throw new NotSupportedException();

@@ -60,6 +60,11 @@ public sealed class RadioProgrammingSession : IDisposable
                 ?? throw new InvalidOperationException("Radio did not answer the firmware version query.");
             Delay(400, cancellationToken); // The radio echoes this reply a few times; let the extras drain.
 
+            if (!IsBcd(reply.DataA) || !IsBcd(reply.DataB))
+            {
+                throw new InvalidOperationException("The radio's firmware version reply was not a valid version number.");
+            }
+
             var major = (reply.DataA >> 4) * 10 + (reply.DataA & 0x0f);
             var minor = (reply.DataB >> 4) * 10 + (reply.DataB & 0x0f);
             return major + minor * 0.01M;
@@ -70,6 +75,8 @@ public sealed class RadioProgrammingSession : IDisposable
             throw;
         }
     }
+
+    private static bool IsBcd(byte value) => (value >> 4) <= 9 && (value & 0x0f) <= 9;
 
     public void ResetRadio(CancellationToken cancellationToken = default) =>
         Transact(ControlBusCommands.ResetRadio, awaitReply: false, cancellationToken);
@@ -103,6 +110,10 @@ public sealed class RadioProgrammingSession : IDisposable
         }
     }
 
+    /// <summary>
+    /// Writes one frame of EEPROM data. Cancellation is honored only until the frame is sent; after
+    /// that the exchange runs to its (bounded) conclusion so a write is never abandoned midway.
+    /// </summary>
     public void WriteEeprom(int address, byte[] data, CancellationToken cancellationToken = default)
     {
         ValidateRange(address, data.Length);
@@ -116,10 +127,11 @@ public sealed class RadioProgrammingSession : IDisposable
             payload[2] = lsb;
             data.CopyTo(payload, 3);
 
+            cancellationToken.ThrowIfCancellationRequested();
             var reply = ExchangeExtendedFrame(
                 new ExtendedProtocolFrame(0x17, payload),
                 allowRetries: false,
-                cancellationToken: cancellationToken);
+                cancellationToken: CancellationToken.None);
             if (reply.Payload[0] != 0x00 || reply.Payload[1] != msb || reply.Payload[2] != lsb)
             {
                 throw new InvalidOperationException("EEPROM write reply echoed a different address than requested.");
@@ -230,6 +242,18 @@ public sealed class RadioProgrammingSession : IDisposable
             {
                 FailOrRetry(attempt, "The radio did not respond. Confirm it is powered on and connected.", cancellationToken);
                 continue;
+            }
+
+            if (reply.IsMalformed)
+            {
+                FailOrRetry(attempt, "The radio's reply was corrupted (bad checksum). Check the cable and connections.", cancellationToken);
+                continue;
+            }
+
+            if (reply.Device != outgoing.Device || reply.Command != outgoing.Command)
+            {
+                // Logged rather than rejected: whether real radios always mirror these is unconfirmed.
+                Report($"Reply had unexpected device/command 0x{reply.Device:X2}/0x{reply.Command:X2}.");
             }
 
             return reply;

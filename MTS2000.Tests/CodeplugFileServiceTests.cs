@@ -36,6 +36,30 @@ public class CodeplugFileServiceTests : IDisposable
         Assert.Throws<FileNotFoundException>(() => service.Load(Path.Combine(Path.GetTempPath(), $"missing-{Guid.NewGuid()}.json")));
     }
 
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("[]")]
+    [InlineData("null")]
+    [InlineData("{\"Settings\":{},\"Zones\":null}")]
+    [InlineData("{\"Settings\":null,\"Zones\":[]}")]
+    [InlineData("{\"Settings\":{},\"Zones\":[null]}")]
+    [InlineData("{\"Settings\":{},\"Zones\":[{\"Channels\":null}]}")]
+    [InlineData("{\"Settings\":{},\"Zones\":[{\"Channels\":[null]}]}")]
+    [InlineData("{\"Format\":\"MTS2000 codeplug fixture v1\",\"Settings\":{},\"Zones\":[]}")]
+    [InlineData("{\"Format\":1,\"Settings\":{},\"Zones\":[]}")]
+    public void Load_RejectsJsonThatIsNotAUsableCodeplug(string json)
+    {
+        File.WriteAllText(_tempFile, json);
+        Assert.Throws<InvalidDataException>(() => new CodeplugFileService().Load(_tempFile));
+    }
+
+    [Fact]
+    public void Load_AcceptsFilesSavedBeforeTheFormatMarker()
+    {
+        File.WriteAllText(_tempFile, System.Text.Json.JsonSerializer.Serialize(Codeplug.CreateDefault()));
+        Assert.Equal("Channel 1", new CodeplugFileService().Load(_tempFile).Zones[0].Channels[0].Name);
+    }
+
     public void Dispose()
     {
         File.Delete(_tempFile);
